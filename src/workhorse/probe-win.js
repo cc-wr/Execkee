@@ -32,7 +32,7 @@ public class ExeckeeProbe {
   [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr sec, uint d, uint f, IntPtr t);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetConsoleScreenBufferInfo(IntPtr h, out CSBI i);
-  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool ReadConsoleOutputCharacterW(IntPtr h, StringBuilder b, uint len, COORD c, out uint read);
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool ReadConsoleOutputCharacterW(IntPtr h, [Out] char[] b, uint len, COORD c, out uint read);
   [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool WriteConsoleInputW(IntPtr h, INPUT_RECORD[] r, uint len, out uint written);
   [StructLayout(LayoutKind.Sequential)] public struct COORD { public short X, Y; }
   [StructLayout(LayoutKind.Sequential)] public struct SMALL_RECT { public short L, T, R, B; }
@@ -45,7 +45,11 @@ public class ExeckeeProbe {
   public static string ReadFrame(uint pid){
     FreeConsole(); if(!AttachConsole(pid)) return "ATTACH_FAIL:"+Marshal.GetLastWin32Error();
     IntPtr h=Conout(); CSBI i; GetConsoleScreenBufferInfo(h, out i); var sb=new StringBuilder();
-    for(short y=i.win.T; y<=i.win.B; y++){ var line=new StringBuilder(i.size.X+1); uint read; COORD c; c.X=0; c.Y=y; ReadConsoleOutputCharacterW(h, line, (uint)i.size.X, c, out read); sb.Append(line.ToString().TrimEnd()); sb.Append((char)10); }
+    // The API does not terminate what it writes, so take exactly the count it reports.
+    // (A StringBuilder here read on past the row into stale memory: stray characters at
+    // the row ends, different on each read.)
+    int width=Math.Max(1,(int)i.size.X); var buf=new char[width];
+    for(short y=i.win.T; y<=i.win.B; y++){ uint read=0; COORD c; c.X=0; c.Y=y; if(!ReadConsoleOutputCharacterW(h, buf, (uint)width, c, out read)) read=0; sb.Append(new string(buf, 0, (int)Math.Min(read,(uint)width)).TrimEnd()); sb.Append((char)10); }
     CloseHandle(h); FreeConsole(); return "OK:"+Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
   }
   static INPUT_RECORD K(ushort vk, char ch, bool down){ var r=new INPUT_RECORD(); r.type=1; r.key=new KEY_EVENT_RECORD(); r.key.down=down?1:0; r.key.rep=1; r.key.vk=vk; r.key.scan=0; r.key.ch=(ushort)ch; r.key.ctrl=0; return r; }

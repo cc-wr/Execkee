@@ -98,6 +98,10 @@ export default Object.freeze({
   // (input box, status bar, "Baked for Ns" footer) keeps it there; a real new turn
   // pushes it out. Chrome-agnostic — no need to enumerate TUI footer strings.
   PROBE_UNCHANGED_TAIL_CHARS: Number(process.env.EXECKEE_PROBE_TAIL_CHARS) || 1200,
+  // A window collapsed to a sliver gives a frame a few columns wide. Nothing in it can
+  // be read back, so a prompt injected there is answered and never seen. Below this
+  // width the probe does not inject; the fork report is used instead.
+  PROBE_MIN_FRAME_COLS: Number(process.env.EXECKEE_PROBE_MIN_FRAME_COLS) || 60,
   // Some instances treat the injected probe as a prompt-injection attempt and decline
   // it (reply in plain text, no markers — see example.txt). After this many CONFIRMED
   // refusals the live-probe is disabled for that instance and reports fall back to the

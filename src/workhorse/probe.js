@@ -203,7 +203,10 @@ function splitItems(s) {
 // of inferred. One file per instance, OVERWRITTEN each time — a diagnostic must not
 // grow without bound. The frame is the window's own visible text; it goes to the logs
 // directory alongside everything else already written from these sessions.
-function dumpSettleFailure(inst, frame, tally) {
+//
+// `tag` names a second kind of dump (an injected probe whose answer was never read)
+// and gets its own file, so it does not overwrite the settle-failure dump.
+function dumpSettleFailure(inst, frame, tally, tag = '') {
   try {
     const dir = join(config.DATA_DIR, 'logs', 'probe-frames');
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
@@ -222,8 +225,14 @@ function dumpSettleFailure(inst, frame, tally) {
       '--- raw frame below ---',
       '',
     ].join('\n');
-    writeFileSync(join(dir, `${inst.id}.txt`), head + String(frame || ''), 'utf-8');
+    writeFileSync(join(dir, `${inst.id}${tag ? `-${tag}` : ''}.txt`), head + String(frame || ''), 'utf-8');
   } catch { /* diagnostics must never break a probe */ }
+}
+
+// Width of the frame in columns: the longest row. A normal TUI frame always has a
+// full-width rule above the input box, so this is the window width, not the text's.
+function frameCols(frame) {
+  return String(frame || '').split(/\r?\n/).reduce((m, l) => Math.max(m, l.length), 0);
 }
 
 // Drive `inst`'s live window to produce a report. Returns one of:
@@ -244,6 +253,11 @@ export async function probeReport(inst, { lastMarker } = {}) {
   const first = readFrame(pid);
   if (!first || first.startsWith('ATTACH_FAIL')) {
     return { success: false, fallback: true, error: `cannot read console frame (${(first || '').trim() || 'empty'})` };
+  }
+  // Never inject into a window too narrow to read the answer from (see config).
+  const cols = frameCols(first);
+  if (cols < config.PROBE_MIN_FRAME_COLS) {
+    return { success: false, fallback: true, error: `frame too narrow to read (${cols} columns) — not injecting` };
   }
 
   // Settle to a genuinely-idle, user-not-interacting state before injecting:
@@ -320,10 +334,22 @@ export async function probeReport(inst, { lastMarker } = {}) {
   const deadline = started + config.PROBE_TIMEOUT_MS;
   let accepted = false;
   let idleAfterBusy = 0; // consecutive idle samples observed AFTER the turn started
+  // From here on the prompt IS in the conversation. Every failure below carries
+  // `injected` and the end marker, so the caller can record the probe and count it:
+  // an answer that cannot be read back must not be asked for again every cycle
+  // (20 probes, one per cycle, each answered correctly and each "timed out").
+  let lastPoll = '';
+  const unread = (error, polls) => {
+    dumpSettleFailure(inst, lastPoll, { outcome: error, polls, accepted }, 'unread');
+    return { success: false, fallback: true, injected: true, marker: end, error };
+  };
+  let polls = 0;
   while (Date.now() < deadline) {
     await sleep(config.PROBE_POLL_MS);
     const f = readFrame(pid);
-    if (f.startsWith('ATTACH_FAIL')) return { success: false, fallback: true, error: 'console detached during probe' };
+    if (f.startsWith('ATTACH_FAIL')) return { success: false, fallback: true, injected: true, marker: end, error: 'console detached during probe' };
+    lastPoll = f;
+    polls++;
     const busyNow = isBusy(f);
     if (!accepted && (busyNow || frameHasReport(f, begin) || frameHasReport(f, end))) accepted = true;
     if (frameHasReport(f, end)) {
@@ -346,8 +372,8 @@ export async function probeReport(inst, { lastMarker } = {}) {
       idleAfterBusy = 0;
     }
     if (!accepted && Date.now() > acceptBy) {
-      return { success: false, fallback: true, error: 'probe not accepted — TUI did not respond to the injected prompt' };
+      return unread('probe not accepted — TUI did not respond to the injected prompt', polls);
     }
   }
-  return { success: false, fallback: true, error: 'probe timed out waiting for report' };
+  return unread('probe timed out waiting for report', polls);
 }

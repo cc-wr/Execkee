@@ -299,6 +299,7 @@ export class InstanceManager {
         const since = Math.max(
           inst.probeRefusedSince ? Date.parse(inst.probeRefusedSince) : 0,
           inst.probeIdleFailSince ? Date.parse(inst.probeIdleFailSince) : 0,
+          inst.probeUnreadSince ? Date.parse(inst.probeUnreadSince) : 0,
         );
         if (since && (Date.now() - since) > config.PROBE_REFUSE_WINDOW_MS) {
           console.log(`[instances] ${instanceId} (${inst.name}) probe-disable window expired — re-enabling live-probe`);
@@ -310,6 +311,8 @@ export class InstanceManager {
               probeRefusedSince: null,
               probeIdleFailCount: 0,
               probeIdleFailSince: null,
+              probeUnreadCount: 0,
+              probeUnreadSince: null,
             });
           });
           inst.probeDisabled = false;
@@ -407,6 +410,8 @@ export class InstanceManager {
             probeRefusedSince: null,
             probeIdleFailCount: 0,
             probeIdleFailSince: null,
+            probeUnreadCount: 0,
+            probeUnreadSince: null,
           });
         });
         console.log(`[instances] ${instanceId} (${inst.name}) probe report ok`);
@@ -467,6 +472,34 @@ export class InstanceManager {
         console.warn(`[instances] ${instanceId} (${inst.name}) ${result.error} (${count}/${config.PROBE_REFUSE_LIMIT})` +
           (disabled ? ' — disabling live-probe; using fork reports' : '') +
           ` — frame dumped to logs/probe-frames/${instanceId}.txt`);
+        return null; // fork path
+      }
+      if (result.injected) {
+        // The prompt went into the conversation, but its answer was never read back
+        // (timed out / not accepted / console detached). Before this was recorded,
+        // nothing stopped the next cycle from asking again: one instance was probed 20
+        // times in a day, answered correctly each time, and logged a timeout each time.
+        // Two guards: (1) store the marker, so the unchanged-guard skips the session
+        // while that answer is still the last thing on screen; (2) tally it like a
+        // refusal, so a window that can never be read stops being injected into.
+        let count = 1, disabled = false;
+        mutateTracking(t => {
+          const i = t.instances[instanceId];
+          if (!i) return false;
+          const since = i.probeUnreadSince ? Date.parse(i.probeUnreadSince) : 0;
+          const fresh = !since || (Date.now() - since) > config.PROBE_REFUSE_WINDOW_MS;
+          count = fresh ? 1 : (i.probeUnreadCount || 0) + 1;
+          disabled = count >= config.PROBE_REFUSE_LIMIT;
+          updateInstance(t, instanceId, {
+            probeMarker: result.marker,
+            probeUnreadCount: count,
+            probeUnreadSince: fresh ? new Date().toISOString() : i.probeUnreadSince,
+            probeDisabled: disabled || !!i.probeDisabled,
+          });
+        });
+        console.warn(`[instances] ${instanceId} (${inst.name}) probe injected but not read back: ${result.error} (${count}/${config.PROBE_REFUSE_LIMIT})` +
+          (disabled ? ' — disabling live-probe; using fork reports' : '') +
+          ` — frame dumped to logs/probe-frames/${instanceId}-unread.txt`);
         return null; // fork path
       }
       if (result.unchanged) return { success: false, error: 'No changes since last probe — skip', skipped: true };
