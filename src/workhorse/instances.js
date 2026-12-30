@@ -5,6 +5,7 @@ import { hasSessionChanged, runForkReport, getSessionPosition, getSessionJsonlPa
 import * as adapter from './adapter.js';
 import * as probe from './probe.js';
 import { portInUse } from '../common/net.js';
+import { ensureProjectDir } from '../common/project-path.js';
 import config from '../common/config.js';
 import { isPrimaryPid, isPrimarySession } from '../common/primary.js';
 
@@ -66,7 +67,12 @@ export class InstanceManager {
     }
   }
 
-  createInstance({ id, name, sessionId, projectPath }) {
+  createInstance({ id, name, sessionId, projectPath: requestedPath }) {
+    // Expand ~ and create a missing directory first: the launch fails without it.
+    let projectPath;
+    try { projectPath = ensureProjectDir(requestedPath); }
+    catch (err) { return { success: false, error: err.message }; }
+
     // KI-1: a freshly-created (session-less) instance writes a NEW transcript on
     // disk once it starts. Snapshot the existing session ids BEFORE launch so we
     // can later identify the new one and adopt it as this instance's sessionId —
